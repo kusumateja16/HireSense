@@ -9,6 +9,11 @@ class RegisterRequest(BaseModel):
     role: UserRole
 
 
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str
+
+
 class UserResponse(BaseModel):
     id: int
     full_name: str
@@ -16,3 +21,9 @@ class UserResponse(BaseModel):
     role: UserRole
 
     model_config = {"from_attributes": True}
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserResponse
