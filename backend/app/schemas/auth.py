@@ -1,4 +1,5 @@
 from pydantic import BaseModel, EmailStr, Field
+
 from app.models.user import UserRole
 
 
@@ -19,6 +20,7 @@ class UserResponse(BaseModel):
     full_name: str
     email: EmailStr
     role: UserRole
+    approval_status: str
 
     model_config = {"from_attributes": True}
 

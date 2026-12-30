@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.user import User
+from app.models.user import User, UserRole, ApprovalStatus
 from app.schemas.auth import (
     RegisterRequest,
     LoginRequest,
@@ -35,15 +35,24 @@ def register_user(
 
     if existing_user:
         raise HTTPException(
-            status_code=409,
+            status_code=status.HTTP_409_CONFLICT,
             detail="Email is already registered"
         )
+
+    # Candidates are approved immediately.
+    # Recruiters must wait for admin approval.
+    approval_status = (
+        ApprovalStatus.PENDING.value
+        if user_data.role == UserRole.RECRUITER
+        else ApprovalStatus.APPROVED.value
+    )
 
     new_user = User(
         full_name=user_data.full_name,
         email=email,
         hashed_password=hash_password(user_data.password),
-        role=user_data.role
+        role=user_data.role,
+        approval_status=approval_status
     )
 
     db.add(new_user)
@@ -54,7 +63,7 @@ def register_user(
     except Exception:
         db.rollback()
         raise HTTPException(
-            status_code=409,
+            status_code=status.HTTP_409_CONFLICT,
             detail="Could not register user"
         )
 
@@ -81,6 +90,19 @@ def login_user(
             detail="Invalid email or password",
             headers={"WWW-Authenticate": "Bearer"}
         )
+
+    if user.role == UserRole.RECRUITER:
+        if user.approval_status == ApprovalStatus.PENDING.value:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your recruiter account is pending admin approval"
+            )
+
+        if user.approval_status == ApprovalStatus.REJECTED.value:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your recruiter account has been rejected"
+            )
 
     access_token = create_access_token({
         "sub": str(user.id),
