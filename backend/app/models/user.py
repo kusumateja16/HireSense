@@ -9,6 +9,7 @@ from app.database import Base
 class UserRole(str, enum.Enum):
     CANDIDATE = "candidate"
     RECRUITER = "recruiter"
+    ADMIN = "admin"
 
 
 class ApprovalStatus(str, enum.Enum):

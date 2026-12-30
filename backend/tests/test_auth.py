@@ -158,3 +158,19 @@ def test_approved_recruiter_can_login_and_rejected_cannot(
     assert rejected_login.json()["detail"] == (
         "Your recruiter account has been rejected"
     )
+
+
+def test_public_registration_cannot_create_admin(test_environment):
+    client, _ = test_environment
+
+    response = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Unauthorized Admin",
+            "email": "fakeadmin@example.com",
+            "password": "AdminPass123!",
+            "role": "admin"
+        }
+    )
+
+    assert response.status_code == 422

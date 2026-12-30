@@ -43,7 +43,7 @@ def register_user(
     # Recruiters must wait for admin approval.
     approval_status = (
         ApprovalStatus.PENDING.value
-        if user_data.role == UserRole.RECRUITER
+        if user_data.role == UserRole.RECRUITER.value
         else ApprovalStatus.APPROVED.value
     )
 
@@ -51,7 +51,7 @@ def register_user(
         full_name=user_data.full_name,
         email=email,
         hashed_password=hash_password(user_data.password),
-        role=user_data.role,
+        role=UserRole(user_data.role),
         approval_status=approval_status
     )
 
