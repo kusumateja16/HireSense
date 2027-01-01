@@ -1,6 +1,8 @@
+from math import ceil
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, aliased
 
 from app.database import get_db
@@ -9,7 +11,8 @@ from app.models.approval_history import RecruiterApprovalHistory
 from app.core.dependencies import require_role
 from app.schemas.admin import (
     RecruiterApprovalRequest,
-    ApprovalHistoryResponse
+    ApprovalHistoryResponse,
+    RecruiterListResponse
 )
 from app.schemas.auth import UserResponse
 
@@ -22,21 +25,60 @@ router = APIRouter(
 
 @router.get(
     "/recruiters",
-    response_model=list[UserResponse]
+    response_model=RecruiterListResponse
 )
 def list_recruiters(
     approval_status: Literal[
         "pending", "approved", "rejected"
     ] = "pending",
+    search: str | None = Query(
+        default=None,
+        min_length=1,
+        max_length=100
+    ),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=10, ge=1, le=100),
     db: Session = Depends(get_db),
     admin_user: User = Depends(require_role(UserRole.ADMIN))
 ):
-    recruiters = db.query(User).filter(
+    filters = [
         User.role == UserRole.RECRUITER,
         User.approval_status == approval_status
-    ).order_by(User.created_at.desc()).all()
+    ]
 
-    return recruiters
+    search_term = (search or "").strip()
+
+    if search_term:
+        filters.append(
+            or_(
+                User.full_name.ilike(f"%{search_term}%"),
+                User.email.ilike(f"%{search_term}%")
+            )
+        )
+
+    query = db.query(User).filter(*filters)
+
+    total = query.count()
+
+    recruiters = (
+        query.order_by(
+            User.created_at.desc(),
+            User.id.desc()
+        )
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+
+    total_pages = ceil(total / page_size) if total else 0
+
+    return {
+        "items": recruiters,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": total_pages
+    }
 
 
 @router.patch(
@@ -63,7 +105,6 @@ def update_recruiter_approval(
     previous_status = recruiter.approval_status
     new_status = approval_data.approval_status
 
-    # Record only actual status changes.
     if previous_status != new_status:
         history_entry = RecruiterApprovalHistory(
             recruiter_id=recruiter.id,
@@ -76,7 +117,6 @@ def update_recruiter_approval(
         db.add(history_entry)
 
         try:
-            # Both changes are saved atomically.
             db.commit()
             db.refresh(recruiter)
         except Exception:

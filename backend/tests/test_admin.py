@@ -101,9 +101,15 @@ def test_admin_can_list_pending_recruiters(admin_test_environment):
     )
 
     assert response.status_code == 200
-    assert len(response.json()) == 1
-    assert response.json()[0]["id"] == pending_id
-    assert response.json()[0]["approval_status"] == "pending"
+
+    data = response.json()
+
+    assert data["total"] == 1
+    assert data["page"] == 1
+    assert data["page_size"] == 10
+    assert len(data["items"]) == 1
+    assert data["items"][0]["id"] == pending_id
+    assert data["items"][0]["approval_status"] == "pending"
 
 
 def test_admin_can_approve_and_reject_recruiters(
@@ -329,3 +335,156 @@ def test_recruiter_approval_history_is_recorded(
     assert final_history.json()[0]["new_status"] == "rejected"
     assert final_history.json()[1]["previous_status"] == "pending"
     assert final_history.json()[1]["new_status"] == "approved"
+
+
+def test_admin_can_search_recruiters_by_email(
+    admin_test_environment
+):
+    client, TestingSessionLocal = admin_test_environment
+
+    with TestingSessionLocal() as db:
+        admin = create_test_user(
+            db, "search-admin@example.com",
+            UserRole.ADMIN, ApprovalStatus.APPROVED.value
+        )
+
+        create_test_user(
+            db, "alpha@example.com",
+            UserRole.RECRUITER, ApprovalStatus.PENDING.value
+        )
+
+        create_test_user(
+            db, "beta@example.com",
+            UserRole.RECRUITER, ApprovalStatus.PENDING.value
+        )
+
+        token = create_token(admin)
+
+    response = client.get(
+        "/api/admin/recruiters",
+        params={"search": "alpha"},
+        headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["total"] == 1
+    assert len(data["items"]) == 1
+    assert data["items"][0]["email"] == "alpha@example.com"
+
+
+def test_admin_can_paginate_recruiters(
+    admin_test_environment
+):
+    client, TestingSessionLocal = admin_test_environment
+
+    with TestingSessionLocal() as db:
+        admin = create_test_user(
+            db, "pagination-admin@example.com",
+            UserRole.ADMIN, ApprovalStatus.APPROVED.value
+        )
+
+        for email in [
+            "page-one@example.com",
+            "page-two@example.com",
+            "page-three@example.com"
+        ]:
+            create_test_user(
+                db, email,
+                UserRole.RECRUITER,
+                ApprovalStatus.PENDING.value
+            )
+
+        token = create_token(admin)
+
+    headers = {"Authorization": f"Bearer {token}"}
+
+    page_one = client.get(
+        "/api/admin/recruiters",
+        params={"page": 1, "page_size": 2},
+        headers=headers
+    )
+
+    page_two = client.get(
+        "/api/admin/recruiters",
+        params={"page": 2, "page_size": 2},
+        headers=headers
+    )
+
+    assert page_one.status_code == 200
+    assert page_two.status_code == 200
+
+    first_data = page_one.json()
+    second_data = page_two.json()
+
+    assert first_data["total"] == 3
+    assert first_data["total_pages"] == 2
+    assert len(first_data["items"]) == 2
+
+    assert second_data["page"] == 2
+    assert len(second_data["items"]) == 1
+
+    first_ids = {item["id"] for item in first_data["items"]}
+    second_ids = {item["id"] for item in second_data["items"]}
+
+    assert first_ids.isdisjoint(second_ids)
+
+
+def test_admin_can_filter_approved_recruiters(
+    admin_test_environment
+):
+    client, TestingSessionLocal = admin_test_environment
+
+    with TestingSessionLocal() as db:
+        admin = create_test_user(
+            db, "filter-admin@example.com",
+            UserRole.ADMIN, ApprovalStatus.APPROVED.value
+        )
+
+        create_test_user(
+            db, "pending-filter@example.com",
+            UserRole.RECRUITER, ApprovalStatus.PENDING.value
+        )
+
+        create_test_user(
+            db, "approved-filter@example.com",
+            UserRole.RECRUITER, ApprovalStatus.APPROVED.value
+        )
+
+        token = create_token(admin)
+
+    response = client.get(
+        "/api/admin/recruiters",
+        params={"approval_status": "approved"},
+        headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["total"] == 1
+    assert data["items"][0]["email"] == "approved-filter@example.com"
+
+
+def test_admin_recruiter_pagination_rejects_invalid_parameters(
+    admin_test_environment
+):
+    client, TestingSessionLocal = admin_test_environment
+
+    with TestingSessionLocal() as db:
+        admin = create_test_user(
+            db, "validation-admin@example.com",
+            UserRole.ADMIN, ApprovalStatus.APPROVED.value
+        )
+        token = create_token(admin)
+
+    response = client.get(
+        "/api/admin/recruiters",
+        params={"page": 0, "page_size": 101},
+        headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert response.status_code == 422
