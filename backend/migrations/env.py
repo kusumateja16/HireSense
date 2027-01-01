@@ -3,7 +3,7 @@ from logging.config import fileConfig
 from alembic import context
 
 from app.database import Base, DATABASE_URL, engine
-from app.models import User, Resume, Job, Application
+from app.models import User, Resume, Job, Application, RecruiterApprovalHistory
 
 config = context.config
 

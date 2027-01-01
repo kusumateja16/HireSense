@@ -8,6 +8,7 @@ from sqlalchemy.pool import StaticPool
 from app.main import app
 from app.database import get_db
 from app.models.user import User, UserRole, ApprovalStatus
+from app.models.approval_history import RecruiterApprovalHistory
 from app.core.security import hash_password, create_access_token
 
 
@@ -23,6 +24,7 @@ def admin_test_environment():
     )
 
     User.__table__.create(bind=engine)
+    RecruiterApprovalHistory.__table__.create(bind=engine)
 
     TestingSessionLocal = sessionmaker(
         autocommit=False,
@@ -44,6 +46,7 @@ def admin_test_environment():
             yield client, TestingSessionLocal
     finally:
         app.dependency_overrides.pop(get_db, None)
+        RecruiterApprovalHistory.__table__.drop(bind=engine)
         User.__table__.drop(bind=engine)
         engine.dispose()
 
@@ -236,3 +239,93 @@ def test_admin_cannot_approve_candidate_account(
     )
 
     assert response.status_code == 404
+
+
+def test_recruiter_approval_history_is_recorded(
+    admin_test_environment
+):
+    client, TestingSessionLocal = admin_test_environment
+
+    with TestingSessionLocal() as db:
+        admin = create_test_user(
+            db,
+            "history-admin@example.com",
+            UserRole.ADMIN,
+            ApprovalStatus.APPROVED.value
+        )
+
+        recruiter = create_test_user(
+            db,
+            "history-recruiter@example.com",
+            UserRole.RECRUITER,
+            ApprovalStatus.PENDING.value
+        )
+
+        admin_id = admin.id
+        recruiter_id = recruiter.id
+        token = create_token(admin)
+
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # First decision: approve the recruiter.
+    approval_response = client.patch(
+        f"/api/admin/recruiters/{recruiter_id}/approval",
+        json={"approval_status": "approved"},
+        headers=headers
+    )
+
+    assert approval_response.status_code == 200
+
+    history_response = client.get(
+        f"/api/admin/recruiters/{recruiter_id}/history",
+        headers=headers
+    )
+
+    assert history_response.status_code == 200
+
+    history = history_response.json()
+
+    assert len(history) == 1
+    assert history[0]["admin_id"] == admin_id
+    assert history[0]["admin_name"] == "Test User"
+    assert history[0]["admin_email"] == "history-admin@example.com"
+    assert history[0]["previous_status"] == "pending"
+    assert history[0]["new_status"] == "approved"
+    assert history[0]["created_at"] is not None
+
+    # Repeating the same decision must not create another record.
+    repeated_response = client.patch(
+        f"/api/admin/recruiters/{recruiter_id}/approval",
+        json={"approval_status": "approved"},
+        headers=headers
+    )
+
+    assert repeated_response.status_code == 200
+
+    repeated_history = client.get(
+        f"/api/admin/recruiters/{recruiter_id}/history",
+        headers=headers
+    )
+
+    assert len(repeated_history.json()) == 1
+
+    # A later decision to reject must create a second record.
+    rejection_response = client.patch(
+        f"/api/admin/recruiters/{recruiter_id}/approval",
+        json={"approval_status": "rejected"},
+        headers=headers
+    )
+
+    assert rejection_response.status_code == 200
+
+    final_history = client.get(
+        f"/api/admin/recruiters/{recruiter_id}/history",
+        headers=headers
+    )
+
+    assert final_history.status_code == 200
+    assert len(final_history.json()) == 2
+    assert final_history.json()[0]["previous_status"] == "approved"
+    assert final_history.json()[0]["new_status"] == "rejected"
+    assert final_history.json()[1]["previous_status"] == "pending"
+    assert final_history.json()[1]["new_status"] == "approved"
